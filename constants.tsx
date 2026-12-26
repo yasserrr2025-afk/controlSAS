@@ -2,9 +2,9 @@
 import React from 'react';
 
 export const APP_CONFIG = {
-  CLICHE_URL: 'https://www.raed.net/img?id=1488645',
+  CLICHE_URL: '/ministry-logo.png',
   MINISTRY_ID: '1057275826',
-  LOGO_URL: 'https://www.raed.net/img?id=1488645', 
+  LOGO_URL: '/ministry-logo.png', 
   MINISTRY_NAME: 'وزارة التعليم',
   ADMINISTRATION_NAME: 'إدارة التعليم',
   SCHOOL_NAME: 'نظام كنترول الاختبارات',

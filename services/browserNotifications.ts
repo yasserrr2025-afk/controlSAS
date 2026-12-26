@@ -25,8 +25,8 @@ export const showBrowserNotification = async (title: string, body: string) => {
 
   const options: NotificationOptions = {
     body,
-    icon: 'https://www.raed.net/img?id=1488645',
-    badge: 'https://www.raed.net/img?id=1488645',
+    icon: '/ministry-logo.png',
+    badge: '/ministry-logo.png',
     dir: 'rtl',
     lang: 'ar',
     tag: `control-${Date.now()}`,

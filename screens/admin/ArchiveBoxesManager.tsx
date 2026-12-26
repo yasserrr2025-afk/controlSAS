@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { PackageSearch, Plus, Search, Printer, Calendar, Tag, Layers, UserCircle, Save, Trash2, X, RefreshCw, Archive, CheckSquare, Square } from 'lucide-react';
 import { ArchiveBox, Student, ExamSchedule, DeliveryLog, Supervision, User, Absence } from '../../types';
 import { db } from '../../supabase';
+import { APP_CONFIG } from '../../constants';
 
 interface Props {
   students: Student[];
@@ -260,7 +261,7 @@ export const ArchiveBoxesManager: React.FC<Props> = ({
     const reportUrl = `${window.location.origin}/?box_report=${box.id}`;
     const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(reportUrl)}&color=1e1b4b&bgcolor=f8f7ff`;
     const dateStr = new Date(box.exam_date).toLocaleDateString('ar-SA', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
-    const LOGO = 'https://www.raed.net/img?id=1488645';
+    const LOGO = APP_CONFIG.LOGO_URL;
 
     const boxStudents = students.filter(s =>
       s.grade === box.grade && box.committees.some(c => eqCom(s.committee_number, c))

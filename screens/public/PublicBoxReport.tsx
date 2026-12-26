@@ -6,8 +6,9 @@ import {
 import { ArchiveBox, Student, Supervision, DeliveryLog, User, ExamSchedule, Absence } from '../../types';
 import { supabase } from '../../supabase';
 import { formatActualProctorStart, getActualSupervisionStart } from '../../utils/proctorTime';
+import { APP_CONFIG } from '../../constants';
 
-const LOGO_URL = 'https://www.raed.net/img?id=1488645';
+const LOGO_URL = APP_CONFIG.LOGO_URL;
 
 interface Props {
   boxId: string;

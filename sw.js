@@ -83,8 +83,8 @@ self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SHOW_NOTIFICATION') {
     self.registration.showNotification(event.data.title || 'كنترول الاختبارات', {
       body: event.data.body || '',
-      icon: 'https://www.raed.net/img?id=1488645',
-      badge: 'https://www.raed.net/img?id=1488645',
+      icon: '/ministry-logo.png',
+      badge: '/ministry-logo.png',
       dir: 'rtl',
       lang: 'ar',
       tag: event.data.tag || 'control-notification',
@@ -103,8 +103,8 @@ self.addEventListener('push', (event) => {
   const title = payload.title || 'كنترول الاختبارات';
   const options = {
     body: payload.body || payload.message || 'تنبيه جديد من الكنترول',
-    icon: payload.icon || 'https://www.raed.net/img?id=1488645',
-    badge: payload.badge || 'https://www.raed.net/img?id=1488645',
+    icon: payload.icon || '/ministry-logo.png',
+    badge: payload.badge || '/ministry-logo.png',
     dir: 'rtl',
     lang: 'ar',
     tag: payload.tag || `control-push-${Date.now()}`,
