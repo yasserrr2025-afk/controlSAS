@@ -92,19 +92,75 @@ const AdminUsersManager: React.FC<Props> = ({ users, setUsers, onAlert, students
       try {
         const data = await parseExcel(file);
         const processedUsers: User[] = data.map((row: any) => {
-          const getValue = (labels: string[]) => {
-            const normalize = (value: string) => value.trim().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/\s+/g, '').toLowerCase();
-            return Object.entries(row).find(([key]) => labels.some(label => normalize(key) === normalize(label)))?.[1] ?? '';
+          const normalize = (value: unknown) => String(value || '')
+            .trim().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
+            .replace(/[\u064B-\u065F]/g, '').replace(/[\s_\-./()]+/g, '').toLowerCase();
+          const getValue = (labels: string[], keywords: string[] = []) => {
+            const entries = Object.entries(row);
+            const exact = entries.find(([key]) => labels.some(label => normalize(key) === normalize(label)));
+            if (exact) return exact[1];
+            const match = entries.find(([key]) => {
+              const normalizedKey = normalize(key);
+              return keywords.some(keyword => normalizedKey.includes(normalize(keyword)));
+            });
+            return match?.[1] ?? '';
           };
-          const nId = String(getValue(['رقم الهوية', 'الهوية', 'السجل المدني', 'national_id'])).replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) - (digit <= '٩' ? 1632 : 1776))).replace(/\D/g, '');
+          const toWesternDigits = (value: unknown) => String(value || '').replace(/[٠-٩۰-۹]/g, digit => {
+            const arabic = '٠١٢٣٤٥٦٧٨٩';
+            const persian = '۰۱۲۳۴۵۶۷۸۹';
+            const index = arabic.indexOf(digit);
+            return String(index >= 0 ? index : persian.indexOf(digit));
+          });
+          const nId = toWesternDigits(getValue(
+            ['رقم الهوية', 'الهوية', 'السجل المدني', 'رقم الموظف', 'national_id', 'national id'],
+            ['هوية', 'السجل المدني', 'nationalid']
+          )).replace(/\D/g, '');
           const existingUser = users.find(u => u.national_id === nId);
+          const rawRole = String(getValue(
+            ['الدور', 'الوظيفة', 'المسمى الوظيفي', 'المسمى', 'role', 'position'],
+            ['دور', 'وظيف', 'مسمى', 'role', 'position']
+          ) || existingUser?.role || 'PROCTOR').trim();
+          const normalizedRole = normalize(rawRole);
+          const roleMap: Record<string, UserRole> = {
+            مراقب: 'PROCTOR',
+            مراقبه: 'PROCTOR',
+            ملاحظ: 'PROCTOR',
+            ملاحظه: 'PROCTOR',
+            معلم: 'PROCTOR',
+            معلمماده: 'CONTROL',
+            معلمالماده: 'CONTROL',
+            كنترول: 'CONTROL',
+            كنترولاستلام: 'CONTROL',
+            عضوكنترول: 'CONTROL',
+            رئيسكنترول: 'CONTROL_MANAGER',
+            رئيسالكنترول: 'CONTROL_MANAGER',
+            مديرالنظام: 'ADMIN',
+            مديرالمدرسه: 'ADMIN',
+            مدير: 'ADMIN',
+            موجهطلابي: 'COUNSELOR',
+            مرشدطلابي: 'COUNSELOR',
+            مساعدكنترول: 'ASSISTANT_CONTROL',
+          };
+          const inferredRole = roleMap[normalizedRole]
+            || (normalizedRole.includes('رئيس') && normalizedRole.includes('كنترول') ? 'CONTROL_MANAGER' : undefined)
+            || (normalizedRole.includes('مساعد') && normalizedRole.includes('كنترول') ? 'ASSISTANT_CONTROL' : undefined)
+            || (normalizedRole.includes('كنترول') ? 'CONTROL' : undefined)
+            || (normalizedRole.includes('توجيه') || normalizedRole.includes('ارشاد') ? 'COUNSELOR' : undefined)
+            || (existingUser?.role as UserRole | undefined)
+            || 'PROCTOR';
           return {
             ...existingUser,
             id: existingUser?.id || crypto.randomUUID(),
             national_id: nId,
-            full_name: String(getValue(['الاسم', 'اسم المعلم', 'الاسم الكامل', 'full_name', 'name'])).trim(),
-            phone: String(getValue(['الجوال', 'رقم الجوال', 'phone']) || existingUser?.phone || '').trim(),
-            role: (row['الدور'] || existingUser?.role || 'PROCTOR') as UserRole,
+            full_name: String(getValue(
+              ['الاسم', 'اسم المعلم', 'الاسم الكامل', 'الاسم كامل', 'اسم الموظف', 'full_name', 'name'],
+              ['اسم', 'name', 'employee']
+            )).trim(),
+            phone: String(getValue(
+              ['الجوال', 'رقم الجوال', 'الهاتف', 'phone', 'mobile'],
+              ['جوال', 'هاتف', 'phone', 'mobile']
+            ) || existingUser?.phone || '').trim(),
+            role: inferredRole,
             assigned_committees: row['اللجان'] ? String(row['اللجان']).split(',') : (existingUser?.assigned_committees || []),
             assigned_grades: row['الصفوف'] ? String(row['الصفوف']).split(',') : (existingUser?.assigned_grades || []),
           };
