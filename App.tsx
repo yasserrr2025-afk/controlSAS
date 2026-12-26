@@ -259,7 +259,10 @@ const App: React.FC = () => {
 
   const fetchData = useCallback(async () => {
     try {
-      const cfg = await db.config.get();
+      const cfg = await db.config.get().catch(error => {
+        console.warn('Config sync warning:', error.message);
+        return null;
+      });
       const currentToday = todayKey();
       let filterDate = currentToday;
       if (cfg) {
@@ -267,8 +270,12 @@ const App: React.FC = () => {
           const nextCfg = { ...cfg, active_exam_date: currentToday };
           const lastAutoActiveDate = localStorage.getItem('last_auto_active_exam_date');
           if (lastAutoActiveDate !== currentToday) {
-            await db.config.upsert(nextCfg);
-            localStorage.setItem('last_auto_active_exam_date', currentToday);
+            try {
+              await db.config.upsert(nextCfg);
+              localStorage.setItem('last_auto_active_exam_date', currentToday);
+            } catch (error: any) {
+              console.warn('Config update warning:', error.message);
+            }
           }
           setSystemConfig(prev => ({ ...prev, ...nextCfg }));
           filterDate = currentToday;
@@ -278,8 +285,8 @@ const App: React.FC = () => {
         }
       }
       const [u, s, sv, ab, cr, dl, reports, exams, visits] = await Promise.all([
-        db.users.getAll(),
-        db.students.getAll(),
+        db.users.getAll().then(rows => { setUsers(rows); return rows; }),
+        db.students.getAll().then(rows => { setStudents(rows); return rows; }),
         db.supervision.getAll(),
         db.absences.getAll(),
         db.controlRequests.getAll(),
@@ -632,11 +639,7 @@ const App: React.FC = () => {
 
     setUsers(nextUsers);
     try {
-      const exists = previousUsers.some(item => item.id === user.id);
-      const result = exists
-        ? await supabase.from('users').update(user).eq('id', user.id)
-        : await supabase.from('users').insert(user);
-      if (result.error) throw new Error(result.error.message);
+      await db.users.upsert([user]);
       await fetchData();
     } catch (error) {
       setUsers(previousUsers);
@@ -724,8 +727,23 @@ const App: React.FC = () => {
       case 'proctor-excellence': return <AdminProctorPerformance users={users} supervisions={supervisions} deliveryLogs={deliveryLogs} absences={absences} systemConfig={systemConfig} />;
       case 'committee-labels': return <CommitteeLabelsPrint students={students} />;
       case 'control-manager': return <ControlManager users={users} deliveryLogs={deliveryLogs} students={students} requests={controlRequests} onBroadcast={(m, t) => db.notifications.broadcast(m, t, currentUser.full_name)} onUpdateUserGrades={async (userId, grades) => { const uMatch = users.find(u => u.id === userId); if (uMatch) { await db.users.upsert([{ ...uMatch, assigned_grades: grades }]); await fetchData(); } }} systemConfig={systemConfig} absences={absences} supervisions={supervisions} smartSupervisions={allSupervisions} examSchedule={examSchedule} onUpsertExamSchedule={async (item) => { await db.examSchedule.upsert(item); await fetchData(); }} onDeleteExamSchedule={async (id) => { await db.examSchedule.delete(id); await fetchData(); }} setDeliveryLogs={async (log) => { await db.deliveryLogs.upsert(log); await fetchData(); }} setSystemConfig={async (cfg) => { await db.config.upsert(cfg); await fetchData(); }} onRemoveSupervision={async (id) => { await deleteSameDayTeacherAssignment(id, systemConfig.active_exam_date || new Date().toISOString().slice(0, 10)); await fetchData(); }} onAssignProctor={handleEmergencyProctorAssignment} onUpdateSmartDistribution={async (id, teacherId) => { const { error } = await supabase.from('supervision').update({ teacher_id: teacherId }).eq('id', id); if (error) throw new Error(error.message); await fetchData(); }} onCommitSmartDistribution={handleCommitSmartDistribution} onDeleteSmartDistributions={deleteSmartDistributions} />;
-      case 'teachers': return <AdminUsersManager users={users} setUsers={saveUsersOptimistic} students={students} onSaveUser={saveSingleUser} onDeleteUser={async (id: string) => { if(confirm('حذف؟')) { await db.users.delete(id); await fetchData(); } }} onAlert={addLocalNotification} />;
-      case 'students': return <AdminStudentsManager students={students} setStudents={async (s: any) => { await db.students.upsert(typeof s === 'function' ? s(students) : s); await fetchData(); }} onDeleteStudent={async (id: string) => { if(confirm('حذف؟')) { await db.students.delete(id); await fetchData(); } }} onAlert={addLocalNotification} />;
+      case 'teachers': return <AdminUsersManager users={users} setUsers={saveUsersOptimistic} students={students} onImportUsers={async rows => {
+        const existing = await db.users.getAll();
+        const byIdentity = new Map(existing.map(row => [row.national_id, row]));
+        await db.users.upsert(rows.map(row => ({ ...row, id: byIdentity.get(row.national_id)?.id || row.id })));
+        setUsers(await db.users.getAll());
+      }} onSaveUser={saveSingleUser} onDeleteUser={async (id: string) => { if(confirm('حذف؟')) { await db.users.delete(id); await fetchData(); } }} onAlert={addLocalNotification} />;
+      case 'students': return <AdminStudentsManager students={students} setStudents={async (s: any) => {
+        const existing = await db.students.getAll();
+        const next: Student[] = typeof s === 'function' ? s(existing) : s;
+        const byIdentity = new Map(existing.map(row => [row.national_id, row]));
+        const rows = next.map(row => {
+          const saved = byIdentity.get(row.national_id);
+          return { ...saved, ...row, id: saved?.id || row.id, parent_phone: row.parent_phone || saved?.parent_phone || '' };
+        });
+        await db.students.upsert(rows);
+        setStudents(await db.students.getAll());
+      }} onDeleteStudent={async (id: string) => { if(confirm('حذف؟')) { await db.students.delete(id); await fetchData(); } }} onAlert={addLocalNotification} />;
       case 'print-sheets': return <PrintSheets students={students} examSchedule={examSchedule} systemConfig={systemConfig} users={users} supervisions={allSupervisions.filter(i => !isReserveSupervision(i))} deliveryLogs={allDeliveryLogs} controlRequests={allControlRequests} absences={allAbsences} />;
       case 'committees': return <AdminSupervisionMonitor supervisions={allSupervisions.filter(i => !isReserveSupervision(i))} users={users} students={students} absences={allAbsences} deliveryLogs={allDeliveryLogs} controlRequests={allControlRequests} />;
       case 'daily-reports': return <AdminDailyReports supervisions={allSupervisions.filter(i => !isReserveSupervision(i))} users={users} students={students} deliveryLogs={allDeliveryLogs} systemConfig={systemConfig} committeeReports={allCommitteeReports} absences={allAbsences} controlRequests={allControlRequests} examSchedule={examSchedule} />;

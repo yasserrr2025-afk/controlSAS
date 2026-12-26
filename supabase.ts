@@ -17,13 +17,37 @@ const handleError = (error: any, context: string) => {
   return null;
 };
 
+const readRoster = async <T,>(table: 'students' | 'users'): Promise<T[]> => {
+  const rows: T[] = [];
+  const pageSize = 500;
+  for (let start = 0; ; start += pageSize) {
+    const { data, error } = await supabase.from(table).select('*').order('id').range(start, start + pageSize - 1);
+    const err = handleError(error, `${table}.getAll`);
+    if (err) throw new Error(err);
+    rows.push(...(data || []) as T[]);
+    if (!data || data.length < pageSize) return rows;
+  }
+};
+
+const rosterWriteError = (error: any, context: string) => {
+  const message = handleError(error, context);
+  if (error?.code === '42501') {
+    return new Error('رفضت قاعدة البيانات حفظ البيانات بسبب الصلاحيات (RLS). لم يكتمل الحفظ؛ راجع سياسات الجدول في Supabase.');
+  }
+  return new Error(message || 'لم تؤكد قاعدة البيانات حفظ جميع السجلات');
+};
+
+const getDefaultTenantId = async () => {
+  const { data, error } = await supabase.from('tenants').select('id').order('created_at', { ascending: true }).limit(1).maybeSingle();
+  const err = handleError(error, 'tenants.getDefault');
+  if (err) throw new Error(err);
+  return data?.id as string | undefined;
+};
+
 export const db = {
   users: {
     getAll: async () => {
-      const { data, error } = await supabase.from('users').select('*');
-      const err = handleError(error, "users.getAll");
-      if (err) throw new Error(err);
-      return (data || []) as User[];
+      return readRoster<User>('users');
     },
     getById: async (nationalId: string) => {
       const cleanId = String(nationalId || '').replace(/\D/g, '');
@@ -45,27 +69,30 @@ export const db = {
       return direct.data as User;
     },
     upsert: async (users: any[]) => {
+      const tenantId = users.some(user => !user.tenant_id) ? await getDefaultTenantId() : undefined;
+      if (users.some(user => !user.tenant_id) && !tenantId) {
+        throw new Error('تعذر تحديد مدرسة المستخدم قبل الحفظ');
+      }
       for (const user of users) {
-        if (user.id) {
+        const record = !user.tenant_id ? { ...user, tenant_id: tenantId } : user;
+        if (record.id) {
           const existing = await supabase
             .from('users')
             .select('id')
-            .eq('id', user.id)
+            .eq('id', record.id)
             .maybeSingle();
           const existingErr = handleError(existing.error, "users.exists");
           if (existingErr) throw new Error(existingErr);
 
           if (existing.data?.id) {
-            const { error } = await supabase.from('users').update(user).eq('id', user.id);
-            const err = handleError(error, "users.update");
-            if (err) throw new Error(err);
+            const { data, error } = await supabase.from('users').update(record).eq('id', record.id).select('id');
+            if (error || data?.length !== 1) throw rosterWriteError(error, 'users.update');
             continue;
           }
         }
 
-        const { error } = await supabase.from('users').insert(user);
-        const err = handleError(error, "users.insert");
-        if (err) throw new Error(err);
+        const { data, error } = await supabase.from('users').insert(record).select('id');
+        if (error || data?.length !== 1) throw rosterWriteError(error, 'users.insert');
       }
     },
     delete: async (id: string) => {
@@ -77,15 +104,17 @@ export const db = {
 
   students: {
     getAll: async () => {
-      const { data, error } = await supabase.from('students').select('*');
-      const err = handleError(error, "students.getAll");
-      if (err) throw new Error(err);
-      return (data || []) as Student[];
+      return readRoster<Student>('students');
     },
     upsert: async (students: any[]) => {
-      const { error } = await supabase.from('students').upsert(students, { onConflict: 'id' });
-      const err = handleError(error, "students.upsert");
-      if (err) throw new Error(err);
+      const tenantId = students.some(student => !student.tenant_id) ? await getDefaultTenantId() : undefined;
+      for (let start = 0; start < students.length; start += 100) {
+        const batch = students.slice(start, start + 100).map(student => tenantId && !student.tenant_id
+          ? { ...student, tenant_id: tenantId }
+          : student);
+        const { data, error } = await supabase.from('students').upsert(batch, { onConflict: 'id' }).select('id');
+        if (error || data?.length !== batch.length) throw rosterWriteError(error, 'students.upsert');
+      }
     },
     delete: async (id: string) => {
       const { error } = await supabase.from('students').delete().eq('id', id);

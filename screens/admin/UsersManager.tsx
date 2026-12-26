@@ -1,5 +1,5 @@
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import { User, UserRole, Student } from '../../types';
 import { ROLES_ARABIC, APP_CONFIG } from '../../constants';
 import { parseExcel } from '../../services/excelService';
@@ -12,9 +12,12 @@ interface Props {
   students: Student[];
   onDeleteUser: (id: string) => void;
   onSaveUser?: (user: User) => Promise<void>;
+  onImportUsers?: (users: User[]) => Promise<void>;
 }
 
-const AdminUsersManager: React.FC<Props> = ({ users, setUsers, onAlert, students, onDeleteUser, onSaveUser }) => {
+const AdminUsersManager: React.FC<Props> = ({ users, setUsers, onAlert, students, onDeleteUser, onSaveUser, onImportUsers }) => {
+  const importRef = useRef(false);
+  const [isImporting, setIsImporting] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
@@ -82,29 +85,43 @@ const AdminUsersManager: React.FC<Props> = ({ users, setUsers, onAlert, students
 
   const handleStaffUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    if (!file || importRef.current) return;
+    importRef.current = true;
+    setIsImporting(true);
     if (file) {
       try {
         const data = await parseExcel(file);
         const processedUsers: User[] = data.map((row: any) => {
-          const nId = String(row['رقم الهوية'] || row['الهوية'] || row['السجل المدني'] || '').trim();
+          const getValue = (labels: string[]) => {
+            const normalize = (value: string) => value.trim().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/\s+/g, '').toLowerCase();
+            return Object.entries(row).find(([key]) => labels.some(label => normalize(key) === normalize(label)))?.[1] ?? '';
+          };
+          const nId = String(getValue(['رقم الهوية', 'الهوية', 'السجل المدني', 'national_id'])).replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) - (digit <= '٩' ? 1632 : 1776))).replace(/\D/g, '');
           const existingUser = users.find(u => u.national_id === nId);
           return {
+            ...existingUser,
             id: existingUser?.id || crypto.randomUUID(),
             national_id: nId,
-            full_name: String(row['الاسم'] || row['اسم المعلم'] || row['الاسم الكامل'] || '').trim(),
-            phone: String(row['الجوال'] || row['رقم الجوال'] || '').trim(),
+            full_name: String(getValue(['الاسم', 'اسم المعلم', 'الاسم الكامل', 'full_name', 'name'])).trim(),
+            phone: String(getValue(['الجوال', 'رقم الجوال', 'phone']) || existingUser?.phone || '').trim(),
             role: (row['الدور'] || existingUser?.role || 'PROCTOR') as UserRole,
             assigned_committees: row['اللجان'] ? String(row['اللجان']).split(',') : (existingUser?.assigned_committees || []),
             assigned_grades: row['الصفوف'] ? String(row['الصفوف']).split(',') : (existingUser?.assigned_grades || []),
           };
         });
-        const validUsers = processedUsers.filter(u => u.national_id.length > 5);
+        const validUsers = processedUsers.filter(u => u.national_id.length > 5 && u.full_name);
+        if (!validUsers.length || validUsers.length !== processedUsers.length) throw new Error('يرجى التأكد من وجود اسم ورقم هوية صحيح لكل معلم في الملف');
+        if (new Set(validUsers.map(u => u.national_id)).size !== validUsers.length) throw new Error('يوجد تكرار في أرقام هوية المعلمين');
+        if (validUsers.some(u => !['ADMIN', 'CONTROL_MANAGER', 'PROCTOR', 'CONTROL', 'ASSISTANT_CONTROL', 'COUNSELOR'].includes(u.role))) throw new Error('يوجد دور وظيفي غير صالح في ملف المعلمين');
         if (validUsers.length > 0) {
-          setUsers(validUsers);
+          if (onImportUsers) await onImportUsers(validUsers);
+          else await setUsers([...users.filter(u => !validUsers.some(row => row.national_id === u.national_id)), ...validUsers]);
           onAlert(`تم استيراد وتحديث بيانات ${validUsers.length} من الهيئة التعليمية بنجاح.`);
         }
-      } catch (err: any) { onAlert(err); }
+      } catch (err: any) { onAlert(err.message || 'تعذر حفظ ملف المعلمين', 'error'); }
     }
+    importRef.current = false;
+    setIsImporting(false);
     e.target.value = '';
   };
 
@@ -142,8 +159,8 @@ const AdminUsersManager: React.FC<Props> = ({ users, setUsers, onAlert, students
           </button>
           <label className="bg-slate-900 text-white px-5 py-3.5 rounded-xl cursor-pointer flex items-center gap-3 shadow-lg hover:bg-slate-800 hover:-translate-y-0.5 transition-all duration-200">
             <Upload size={20}/> 
-            <span className="font-black text-sm">رفع Excel</span>
-            <input type="file" className="hidden" accept=".xlsx, .xls" onChange={handleStaffUpload} />
+            <span className="font-black text-sm">{isImporting ? 'جارٍ الحفظ...' : 'رفع Excel'}</span>
+            <input type="file" disabled={isImporting} className="hidden" accept=".xlsx, .xls" onChange={handleStaffUpload} />
           </label>
           <div className="relative w-full md:w-80">
             <Search className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />

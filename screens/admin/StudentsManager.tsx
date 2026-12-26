@@ -1,5 +1,5 @@
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import { Student } from '../../types';
 import { parseExcel } from '../../services/excelService';
 import {
@@ -48,6 +48,8 @@ function downloadPhonesTemplate() {
 const AdminStudentsManager: React.FC<Props> = ({ students, setStudents, onAlert, onDeleteStudent }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [isMerging, setIsMerging] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const savingRef = useRef(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
   const [gradeFilter, setGradeFilter] = useState('');
@@ -167,8 +169,9 @@ const AdminStudentsManager: React.FC<Props> = ({ students, setStudents, onAlert,
     setIsModalOpen(true);
   };
 
-  const handleManualSubmit = (e: React.FormEvent) => {
+  const handleManualSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingRef.current) return;
     if (!formData.national_id || !formData.name) { onAlert('يرجى إكمال البيانات الأساسية', 'warning'); return; }
     const studentData: Student = {
       id: editingStudent?.id || crypto.randomUUID(),
@@ -176,23 +179,36 @@ const AdminStudentsManager: React.FC<Props> = ({ students, setStudents, onAlert,
       section: formData.section || '', committee_number: formData.committee_number || '',
       seating_number: formData.seating_number || '', parent_phone: formData.parent_phone || ''
     };
-    setStudents((prev: Student[]) => editingStudent ? prev.map(s => s.id === editingStudent.id ? studentData : s) : [...prev, studentData]);
-    onAlert(editingStudent ? 'تم تحديث بيانات الطالب' : 'تمت إضافة الطالب بنجاح', 'success');
-    setIsModalOpen(false);
+    savingRef.current = true;
+    setIsSaving(true);
+    try {
+      await setStudents((prev: Student[]) => editingStudent ? prev.map(s => s.id === editingStudent.id ? studentData : s) : [...prev, studentData]);
+      onAlert(editingStudent ? 'تم تحديث بيانات الطالب' : 'تمت إضافة الطالب بنجاح', 'success');
+      setIsModalOpen(false);
+    } catch (err: any) {
+      onAlert(err.message || 'تعذر حفظ بيانات الطالب', 'error');
+    } finally {
+      savingRef.current = false;
+      setIsSaving(false);
+    }
   };
 
   const handlePrimaryUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    if (savingRef.current || !file) return;
+    savingRef.current = true;
+    setIsSaving(true);
     if (file) {
       try {
         const data = await parseExcel(file);
         const newStudents: Student[] = data.map((row: any) => {
-          const nId = String(row['رقم الهوية'] || row['الهوية'] || row['السجل المدني'] || '').trim();
-          const existingStudent = students.find(s => s.national_id === nId);
+          const nId = digitsOnly(getRowValue(row, ['رقم الهوية', 'الهوية', 'السجل المدني', 'رقم الطالب', 'national_id', 'student id']));
+          const existingStudent = students.find(s => digitsOnly(s.national_id) === nId);
           return {
+            ...existingStudent,
             id: existingStudent?.id || crypto.randomUUID(),
             national_id: nId,
-            name: String(row['الاسم'] || row['اسم الطالب'] || '').trim(),
+            name: String(getRowValue(row, ['الاسم', 'اسم الطالب', 'name', 'student name'])).trim(),
             grade: String(row['الصف'] || row['المرحلة'] || ''),
             section: String(row['الفصل'] || row['الشعبة'] || ''),
             committee_number: String(row['اللجنة'] || row['رقم اللجنة'] || ''),
@@ -200,10 +216,15 @@ const AdminStudentsManager: React.FC<Props> = ({ students, setStudents, onAlert,
             parent_phone: existingStudent?.parent_phone || '',
           };
         });
-        setStudents(newStudents);
+        if (!newStudents.length) throw new Error('لا توجد بيانات طلاب في الملف');
+        if (newStudents.some(s => !s.national_id || !s.name)) throw new Error('يوجد طالب بدون اسم أو رقم هوية، يرجى مراجعة الملف');
+        if (new Set(newStudents.map(s => s.national_id)).size !== newStudents.length) throw new Error('يوجد تكرار في أرقام هوية الطلاب');
+        await setStudents(newStudents);
         onAlert(`✅ تم تحديث بيانات ${newStudents.length} طالب بنجاح.`, 'success');
-      } catch (err: any) { onAlert(err.message || 'خطأ في قراءة الملف', 'error'); }
+      } catch (err: any) { onAlert(err.message || 'تعذر حفظ ملف الطلاب في قاعدة البيانات', 'error'); }
     }
+    savingRef.current = false;
+    setIsSaving(false);
     e.target.value = '';
   };
 
@@ -236,7 +257,7 @@ const AdminStudentsManager: React.FC<Props> = ({ students, setStudents, onAlert,
         }
         return s;
       });
-      setStudents(updated);
+      await setStudents(updated);
       onAlert(`✅ اكتمل الدمج! تم ربط ${matchCount} رقم جوال بنجاح.`, 'success');
     } catch (err: any) { onAlert(err.message || 'خطأ في الدمج', 'error'); } finally { setIsMerging(false); }
     e.target.value = '';
@@ -354,14 +375,14 @@ const AdminStudentsManager: React.FC<Props> = ({ students, setStudents, onAlert,
           <div className="bg-amber-50 border border-amber-100 rounded-2xl px-4 py-3 flex items-start gap-3">
             <AlertTriangle size={16} className="text-amber-500 mt-0.5 shrink-0" />
             <p className="text-[11px] font-bold text-amber-700 leading-relaxed">
-              الرفع الجديد سيُحدّث الكشوف ويحذف الطلاب غير الموجودين في الملف.
+              الرفع يضيف الطلاب ويحدّث بياناتهم دون حذف الطلاب الآخرين من قاعدة البيانات.
             </p>
           </div>
 
           <div className="flex gap-3">
             <label className="flex-1 bg-slate-900 text-white py-3.5 px-5 rounded-2xl cursor-pointer flex items-center justify-center gap-2 font-black text-sm hover:bg-black transition-all shadow-lg">
-              <Upload size={16} /> رفع الكشف
-              <input type="file" className="hidden" accept=".xlsx,.xls,.csv" onChange={handlePrimaryUpload} />
+              <Upload size={16} /> {isSaving ? 'جارٍ الحفظ...' : 'رفع الكشف'}
+              <input type="file" disabled={isSaving || isMerging} className="hidden" accept=".xlsx,.xls,.csv" onChange={handlePrimaryUpload} />
             </label>
             <button
               onClick={downloadStudentsTemplate}
@@ -566,7 +587,7 @@ const AdminStudentsManager: React.FC<Props> = ({ students, setStudents, onAlert,
                   />
                 </div>
               </div>
-              <button type="submit" className="w-full bg-gradient-to-r from-slate-900 to-slate-800 text-white py-4 rounded-[1.5rem] font-black text-base shadow-lg hover:from-blue-700 hover:to-blue-600 transition-all active:scale-[0.98]">
+              <button type="submit" disabled={isSaving} className="w-full bg-gradient-to-r from-slate-900 to-slate-800 text-white py-4 rounded-[1.5rem] font-black text-base shadow-lg hover:from-blue-700 hover:to-blue-600 transition-all active:scale-[0.98] disabled:opacity-50">
                 {editingStudent ? 'حفظ التعديلات' : 'إضافة الطالب للنظام'}
               </button>
             </form>
