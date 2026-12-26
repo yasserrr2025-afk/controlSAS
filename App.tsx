@@ -506,8 +506,27 @@ const App: React.FC = () => {
 
     const { error } = await supabase.from('supervision').insert(rows);
     if (error) throw new Error(error.message);
+    for (const slot of groupedSlots) {
+      const { error: statusError } = await supabase
+        .from('exam_schedule')
+        .update({ distribution_status: 'DRAFT' })
+        .eq('exam_date', slot.date)
+        .eq('period', slot.period);
+      if (statusError) throw new Error(`تعذر حفظ حالة التوزيع: ${statusError.message}`);
+    }
     await fetchData();
     addLocalNotification(`تم اعتماد ${rows.length} ربط للمراقبين بنجاح.`, 'success');
+  };
+
+  const handleToggleDistributionStatus = async (date: string, period: number, status: 'PUBLISHED' | 'STOPPED') => {
+    const { error } = await supabase
+      .from('exam_schedule')
+      .update({ distribution_status: status })
+      .eq('exam_date', date)
+      .eq('period', period);
+    if (error) throw new Error(`تعذر تغيير حالة التوزيع: ${error.message}`);
+    await fetchData();
+    addLocalNotification(status === 'PUBLISHED' ? 'تم تشغيل التوزيع وظهر للمراقبين.' : 'تم إيقاف التوزيع عن المراقبين دون حذف السجلات.', 'success');
   };
 
   const deleteSmartDistributions = async (ids: string[]) => {
@@ -695,6 +714,12 @@ const App: React.FC = () => {
   };
 
   const renderContent = () => {
+    const visibleProctorSupervisions = supervisions.filter(item => {
+      const slots = examSchedule.filter(exam => exam.exam_date === item.date.slice(0, 10) && Number(exam.period || 1) === Number(item.period || 1));
+      if (!slots.length) return true;
+      const state = slots.find(exam => exam.distribution_status)?.distribution_status;
+      return state !== 'DRAFT' && state !== 'STOPPED';
+    });
     if (!currentUser) return null;
     
     const tabToRender = activeTab && canOpenTab(currentUser, activeTab)
@@ -726,7 +751,7 @@ const App: React.FC = () => {
       case 'comprehensive-stats': return <ComprehensiveStats students={students} users={users} supervisions={allSupervisions.filter(i => !isReserveSupervision(i))} systemConfig={systemConfig} absences={allAbsences} deliveryLogs={allDeliveryLogs} controlRequests={allControlRequests} committeeReports={allCommitteeReports} examSchedule={examSchedule} />;
       case 'proctor-excellence': return <AdminProctorPerformance users={users} supervisions={supervisions} deliveryLogs={deliveryLogs} absences={absences} systemConfig={systemConfig} />;
       case 'committee-labels': return <CommitteeLabelsPrint students={students} />;
-      case 'control-manager': return <ControlManager users={users} deliveryLogs={deliveryLogs} students={students} requests={controlRequests} onBroadcast={(m, t) => db.notifications.broadcast(m, t, currentUser.full_name)} onUpdateUserGrades={async (userId, grades) => { const uMatch = users.find(u => u.id === userId); if (uMatch) { await db.users.upsert([{ ...uMatch, assigned_grades: grades }]); await fetchData(); } }} systemConfig={systemConfig} absences={absences} supervisions={supervisions} smartSupervisions={allSupervisions} examSchedule={examSchedule} onUpsertExamSchedule={async (item) => { await db.examSchedule.upsert(item); await fetchData(); }} onDeleteExamSchedule={async (id) => { await db.examSchedule.delete(id); await fetchData(); }} setDeliveryLogs={async (log) => { await db.deliveryLogs.upsert(log); await fetchData(); }} setSystemConfig={async (cfg) => { await db.config.upsert(cfg); await fetchData(); }} onRemoveSupervision={async (id) => { await deleteSameDayTeacherAssignment(id, systemConfig.active_exam_date || new Date().toISOString().slice(0, 10)); await fetchData(); }} onAssignProctor={handleEmergencyProctorAssignment} onUpdateSmartDistribution={async (id, teacherId) => { const { error } = await supabase.from('supervision').update({ teacher_id: teacherId }).eq('id', id); if (error) throw new Error(error.message); await fetchData(); }} onCommitSmartDistribution={handleCommitSmartDistribution} onDeleteSmartDistributions={deleteSmartDistributions} />;
+      case 'control-manager': return <ControlManager users={users} deliveryLogs={deliveryLogs} students={students} requests={controlRequests} onBroadcast={(m, t) => db.notifications.broadcast(m, t, currentUser.full_name)} onUpdateUserGrades={async (userId, grades) => { const uMatch = users.find(u => u.id === userId); if (uMatch) { await db.users.upsert([{ ...uMatch, assigned_grades: grades }]); await fetchData(); } }} systemConfig={systemConfig} absences={absences} supervisions={supervisions} smartSupervisions={allSupervisions} examSchedule={examSchedule} onUpsertExamSchedule={async (item) => { await db.examSchedule.upsert(item); await fetchData(); }} onDeleteExamSchedule={async (id) => { await db.examSchedule.delete(id); await fetchData(); }} onToggleDistributionStatus={handleToggleDistributionStatus} setDeliveryLogs={async (log) => { await db.deliveryLogs.upsert(log); await fetchData(); }} setSystemConfig={async (cfg) => { await db.config.upsert(cfg); await fetchData(); }} onRemoveSupervision={async (id) => { await deleteSameDayTeacherAssignment(id, systemConfig.active_exam_date || new Date().toISOString().slice(0, 10)); await fetchData(); }} onAssignProctor={handleEmergencyProctorAssignment} onUpdateSmartDistribution={async (id, teacherId) => { const { error } = await supabase.from('supervision').update({ teacher_id: teacherId }).eq('id', id); if (error) throw new Error(error.message); await fetchData(); }} onCommitSmartDistribution={handleCommitSmartDistribution} onDeleteSmartDistributions={deleteSmartDistributions} />;
       case 'teachers': return <AdminUsersManager users={users} setUsers={saveUsersOptimistic} students={students} onImportUsers={async rows => {
         const existing = await db.users.getAll();
         const byIdentity = new Map(existing.map(row => [row.national_id, row]));
@@ -755,9 +780,14 @@ const App: React.FC = () => {
       case 'receipt-history': return <ReceiptLogsView deliveryLogs={deliveryLogs} users={users} />;
       case 'digital-id': return <TeacherBadgeView user={currentUser} />;
       case 'proctor-alerts': return <ProctorAlertsHistory requests={controlRequests} userFullName={currentUser.full_name} currentUser={currentUser} deliveryLogs={deliveryLogs} supervisions={supervisions} systemConfig={systemConfig} setRequests={fetchData} />;
-      case 'my-schedule': return <ProctorScheduleView user={currentUser} supervisions={allSupervisions} systemConfig={systemConfig} />;
+      case 'my-schedule': return <ProctorScheduleView user={currentUser} supervisions={allSupervisions.filter(item => {
+        const slots = examSchedule.filter(exam => exam.exam_date === item.date.slice(0, 10) && Number(exam.period || 1) === Number(item.period || 1));
+        if (!slots.length) return true;
+        const state = slots.find(exam => exam.distribution_status)?.distribution_status;
+        return state !== 'DRAFT' && state !== 'STOPPED';
+      })} systemConfig={systemConfig} />;
       case 'student-absences': return <CounselorAbsenceMonitor user={currentUser} absences={absences} students={students} supervisions={supervisions} users={users} onAcknowledgeAbsence={(absence) => acknowledgeAbsenceReceipt(absence, currentUser)} onUpdateContactNote={(absence, contact) => updateAbsenceContactNote(absence, contact, currentUser)} />;
-      case 'my-tasks': return <ProctorDailyAssignmentFlow user={currentUser} supervisions={supervisions} setSupervisions={fetchData} students={students} absences={absences} setAbsences={fetchData} deliveryLogs={deliveryLogs} setDeliveryLogs={async (log) => { await db.deliveryLogs.upsert(log); await fetchData(); }} sendRequest={async (txt, com) => { await db.controlRequests.insert({ from: currentUser.full_name, committee: com, text: txt, time: new Date().toISOString(), status: 'PENDING' }); await fetchData(); }} controlRequests={controlRequests} users={users} systemConfig={systemConfig} committeeReports={committeeReports} onReportUpsert={async (report) => { await db.committeeReports.upsert(report); await fetchData(); }} onAlert={addLocalNotification} />;
+      case 'my-tasks': return <ProctorDailyAssignmentFlow user={currentUser} supervisions={visibleProctorSupervisions} setSupervisions={fetchData} students={students} absences={absences} setAbsences={fetchData} deliveryLogs={deliveryLogs} setDeliveryLogs={async (log) => { await db.deliveryLogs.upsert(log); await fetchData(); }} sendRequest={async (txt, com) => { await db.controlRequests.insert({ from: currentUser.full_name, committee: com, text: txt, time: new Date().toISOString(), status: 'PENDING' }); await fetchData(); }} controlRequests={controlRequests} users={users} systemConfig={systemConfig} committeeReports={committeeReports} onReportUpsert={async (report) => { await db.committeeReports.upsert(report); await fetchData(); }} onAlert={addLocalNotification} />;
       case 'envelope-opening': return <EnvelopeOpeningView user={currentUser} systemConfig={systemConfig} users={users} controlRequests={allControlRequests} onRefresh={fetchData} onAlert={addLocalNotification} />;
       case 'envelope-labels': return <EnvelopeLabelsPrint students={students} users={users} currentUser={currentUser} systemConfig={systemConfig} onAlert={addLocalNotification} />;
       case 'door-labels': return <DoorLabelsPrint students={students} systemConfig={systemConfig} />;

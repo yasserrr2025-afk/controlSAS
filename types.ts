@@ -45,6 +45,7 @@ export interface ExamSchedule {
   committees?: string[];
   notes?: string;
   status?: 'DRAFT' | 'READY' | 'PUBLISHED' | string;
+  distribution_status?: 'DRAFT' | 'PUBLISHED' | 'STOPPED' | string;
   created_at?: string;
   updated_at?: string;
 }

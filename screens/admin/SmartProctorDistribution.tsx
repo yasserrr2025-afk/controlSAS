@@ -24,6 +24,7 @@ interface Props {
   examSchedule?: ExamSchedule[];
   onUpsertExamSchedule?: (item: Partial<ExamSchedule>) => Promise<void>;
   onDeleteExamSchedule?: (id: string) => Promise<void>;
+  onToggleDistributionStatus?: (date: string, period: number, status: 'PUBLISHED' | 'STOPPED') => Promise<void>;
   onCommit?: (items: any[], replaceExisting: boolean) => Promise<void>;
   onDeleteSupervisions?: (ids: string[]) => Promise<void>;
   systemConfig?: { academic_year?: string; [key: string]: any };
@@ -48,6 +49,7 @@ type DistributionPeriod = {
   subjects: string[];
   grades: string[];
   scheduleIds: string[];
+  distributionStatus?: string;
 };
 
 type WizardStep = 'SELECT_EXAM' | 'EXCLUDE_PROCTORS' | 'PREVIEW';
@@ -69,6 +71,7 @@ const SmartProctorDistribution: React.FC<Props> = ({
   onDeleteExamSchedule,
   onCommit,
   onDeleteSupervisions,
+  onToggleDistributionStatus,
 }) => {
   const [step, setStep] = useState<WizardStep>('SELECT_EXAM');
   const [selectedPeriod, setSelectedPeriod] = useState<DistributionPeriod | null>(null);
@@ -125,9 +128,10 @@ const SmartProctorDistribution: React.FC<Props> = ({
     examSchedule.forEach(e => {
       const key = `${e.exam_date}__${e.period}`;
       if (!groups.has(key)) {
-        groups.set(key, { date: e.exam_date, period: e.period, subjects: [], grades: [], scheduleIds: [] });
+        groups.set(key, { date: e.exam_date, period: e.period, subjects: [], grades: [], scheduleIds: [], distributionStatus: e.distribution_status });
       }
       const g = groups.get(key)!;
+      if (!g.distributionStatus && e.distribution_status) g.distributionStatus = e.distribution_status;
       if (e.id && !g.scheduleIds.includes(e.id)) g.scheduleIds.push(e.id);
       if (e.subject && !g.subjects.includes(e.subject)) g.subjects.push(e.subject);
       if (e.grades) {
@@ -365,6 +369,7 @@ const SmartProctorDistribution: React.FC<Props> = ({
       period: Number(newExam.period) || 1,
       start_time: newExam.start_time || '08:00',
       status: newExam.status || 'READY',
+      distribution_status: newExam.distribution_status || 'DRAFT',
     };
     await onUpsertExamSchedule(payload);
     setNewExam({ exam_date: payload.exam_date, subject: '', period: 1, start_time: payload.start_time || '08:00', end_time: '', grades: [], status: 'READY' });
@@ -380,6 +385,7 @@ const SmartProctorDistribution: React.FC<Props> = ({
       end_time: schedule.end_time || '',
       grades: schedule.grades || [],
       status: schedule.status || 'READY',
+      distribution_status: schedule.distribution_status || 'DRAFT',
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -787,8 +793,8 @@ const SmartProctorDistribution: React.FC<Props> = ({
                             </td>
                             <td className="p-4">
                               {hasDistribution ? (
-                                <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-2 py-1 rounded-lg flex items-center gap-1 w-fit">
-                                  <Check size={14}/> تم التوزيع
+                                <span className={`text-xs font-bold px-2 py-1 rounded-lg flex items-center gap-1 w-fit ${period.distributionStatus === 'STOPPED' ? 'text-red-700 bg-red-50' : period.distributionStatus === 'DRAFT' ? 'text-amber-700 bg-amber-50' : 'text-emerald-600 bg-emerald-50'}`}>
+                                  <Check size={14}/> {period.distributionStatus === 'STOPPED' ? 'متوقف عن المراقبين' : period.distributionStatus === 'DRAFT' ? 'جاهز للتشغيل' : 'ظاهر للمراقبين'}
                                 </span>
                               ) : (
                                 <span className="text-xs font-bold text-amber-600 bg-amber-50 px-2 py-1 rounded-lg w-fit block">
@@ -811,6 +817,19 @@ const SmartProctorDistribution: React.FC<Props> = ({
                               >
                                 <Wand2 size={16} />
                               </button>
+                              {hasDistribution && onToggleDistributionStatus && (
+                                <button
+                                  onClick={() => onToggleDistributionStatus(
+                                    period.date,
+                                    period.period,
+                                    period.distributionStatus === 'PUBLISHED' ? 'STOPPED' : 'PUBLISHED',
+                                  )}
+                                  className={`px-3 py-2 rounded-lg text-[10px] font-black transition-all ${period.distributionStatus === 'PUBLISHED' ? 'bg-amber-50 text-amber-700 hover:bg-amber-100' : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'}`}
+                                  title={period.distributionStatus === 'PUBLISHED' ? 'إيقاف ظهور التكليف للمراقبين' : 'تشغيل ظهور التكليف للمراقبين'}
+                                >
+                                  {period.distributionStatus === 'PUBLISHED' ? 'إيقاف' : 'تشغيل'}
+                                </button>
+                              )}
                               <button 
                                 onClick={() => deletePeriod(period)}
                                 className="p-2 rounded-lg bg-red-50 text-red-600 hover:bg-red-100 transition-all"

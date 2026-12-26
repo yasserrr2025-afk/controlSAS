@@ -45,10 +45,11 @@ interface ControlManagerProps {
   onUpdateSmartDistribution?: (id: string, teacherId: string) => Promise<void>;
   onUpsertExamSchedule?: (item: Partial<ExamSchedule>) => Promise<void>;
   onDeleteExamSchedule?: (id: string) => Promise<void>;
+  onToggleDistributionStatus?: (date: string, period: number, status: 'PUBLISHED' | 'STOPPED') => Promise<void>;
 }
 
 const ControlManager: React.FC<ControlManagerProps> = ({ 
-  users, deliveryLogs, students, onBroadcast, onUpdateUserGrades, systemConfig, absences, supervisions, smartSupervisions, examSchedule = [], requests = [], setDeliveryLogs, setSystemConfig, onRemoveSupervision, onAssignProctor, onCommitSmartDistribution, onDeleteSmartDistributions, onUpdateSmartDistribution, onUpsertExamSchedule, onDeleteExamSchedule
+  users, deliveryLogs, students, onBroadcast, onUpdateUserGrades, systemConfig, absences, supervisions, smartSupervisions, examSchedule = [], requests = [], setDeliveryLogs, setSystemConfig, onRemoveSupervision, onAssignProctor, onCommitSmartDistribution, onDeleteSmartDistributions, onUpdateSmartDistribution, onUpsertExamSchedule, onDeleteExamSchedule, onToggleDistributionStatus
 }) => {
   type ControlTab = 'cockpit' | 'ops-center' | 'assignments' | 'emergency-receipt' | 'comms' | 'proctors-mgmt';
   const [activeTab, setActiveTabState] = useState<ControlTab>(() => {
@@ -384,6 +385,7 @@ const ControlManager: React.FC<ControlManagerProps> = ({
              examSchedule={examSchedule}
              onUpsertExamSchedule={onUpsertExamSchedule}
              onDeleteExamSchedule={onDeleteExamSchedule}
+             onToggleDistributionStatus={onToggleDistributionStatus}
              onCommit={onCommitSmartDistribution}
              onDeleteSupervisions={onDeleteSmartDistributions}
              onUpdateSupervision={onUpdateSmartDistribution}
